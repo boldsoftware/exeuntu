@@ -271,7 +271,6 @@ test("namespaces reflected xAI models and never creates routes from pricing meta
       },
     ],
     pricingCatalog,
-    (message) => assert.fail(`unexpected warning: ${message}`),
   );
 
   assert.deepEqual(Array.from(infos.keys()), ["exe-dev-xai"]);
@@ -391,7 +390,6 @@ test("preserves duplicate model names and marks ChatGPT rewrites by generated mo
       },
     ],
     pricingCatalog,
-    (message) => assert.fail(`unexpected warning: ${message}`),
   );
 
   const openai = infos.get("exe-dev-openai");
@@ -489,7 +487,6 @@ test("preserves reflected catalog model order for provider configs", () => {
       },
     ],
     pricingCatalog,
-    (message) => assert.fail(`unexpected warning: ${message}`),
   );
 
   const anthropic = infos.get("exe-dev-anthropic");
@@ -501,32 +498,29 @@ test("preserves reflected catalog model order for provider configs", () => {
   );
 });
 
-test("warns once when pricing is absent for multiple integration models", () => {
-  const warnings: string[] = [];
-  const infos = providerInfosFromIntegrationCatalogs(
-    [
-      {
-        name: "one",
-        baseURL: "https://one.int.exe.xyz",
-        catalog: {
-          schema_version: 1,
-          models: [openAIGPTModel("managed"), anthropicModel("claude-fable-5", "Claude Fable 5")],
+test("registers unpriced integration models at zero cost without warning", () => {
+  const consoleWarnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => consoleWarnings.push(args.join(" "));
+  try {
+    const infos = providerInfosFromIntegrationCatalogs(
+      [
+        {
+          name: "one",
+          baseURL: "https://one.int.exe.xyz",
+          catalog: { schema_version: 1, models: [openAIGPTModel("managed")] },
         },
-      },
-      {
-        name: "two",
-        baseURL: "https://two.int.exe.xyz",
-        catalog: { schema_version: 1, models: [openAIGPTModel("managed")] },
-      },
-    ],
-    undefined,
-    (message) => warnings.push(message),
-  );
+      ],
+      undefined,
+    );
 
-  assert.ok(infos.get("exe-dev-openai"));
-  assert.ok(infos.get("exe-dev-anthropic"));
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0] ?? "", /missing pricing for 2 integration models/);
+    const openai = infos.get("exe-dev-openai");
+    assert.ok(openai);
+    assert.deepEqual(openai.config.models?.[0]?.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    assert.deepEqual(consoleWarnings, []);
+  } finally {
+    console.warn = originalWarn;
+  }
 });
 
 test("formats prompt integration availability with at most two names", () => {
@@ -599,7 +593,6 @@ test("forwards the authoritative thinking-level map onto aliased gpt-6 models", 
       },
     ],
     pricing,
-    (message) => assert.fail(`unexpected warning: ${message}`),
   );
 
   const openai = infos.get("exe-dev-openai");
@@ -651,7 +644,6 @@ test("sanitizes stray thinking-level keys and non-string values", () => {
         },
       ],
       pricing,
-      (message) => assert.fail(`unexpected integration warning: ${message}`),
     );
     astra = infos.get("exe-dev-openai")?.config.models?.[0];
   } finally {

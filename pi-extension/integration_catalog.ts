@@ -409,11 +409,9 @@ export function integrationPromptAvailabilityLabel(names: string[]): string {
 export function providerInfosFromIntegrationCatalogs(
   integrations: DiscoveredIntegration[],
   pricingCatalog: Catalog | undefined,
-  warn: WarnFn = console.warn,
 ): Map<string, IntegrationProviderInfo> {
   const costs = costCatalogIndex(pricingCatalog);
   const grouped = new Map<string, { names: string[]; candidates: IntegrationModelCandidate[] }>();
-  const warnedMissingPricing = new Set<string>();
 
   for (const integration of integrations) {
     if (!integration.catalog) continue;
@@ -424,7 +422,6 @@ export function providerInfosFromIntegrationCatalogs(
       const fallback = fallbackCatalogModel(costs, provider, modelID, model.id);
       const config = configFromIntegrationModel(integration, model, fallback);
       if (!config) continue;
-      if (!fallback) warnedMissingPricing.add(`${provider}/${modelID}`);
 
       let entry = grouped.get(provider);
       if (!entry) {
@@ -434,15 +431,6 @@ export function providerInfosFromIntegrationCatalogs(
       entry.names.push(integration.name);
       entry.candidates.push({ integration, model, nativeID: modelID, config });
     }
-  }
-
-  if (warnedMissingPricing.size === 1) {
-    const [model] = warnedMissingPricing;
-    warn(`[pi-exe-dev] missing pricing for integration model ${model}; pi usage cost will be reported as zero`);
-  } else if (warnedMissingPricing.size > 1) {
-    warn(
-      `[pi-exe-dev] missing pricing for ${warnedMissingPricing.size} integration models; pi usage cost will be reported as zero`,
-    );
   }
 
   const out = new Map<string, IntegrationProviderInfo>();
