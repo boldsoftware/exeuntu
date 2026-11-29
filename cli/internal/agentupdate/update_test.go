@@ -7,15 +7,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestUpdateClaudeInstallsLatestReleaseWithManifestChecksum(t *testing.T) {
@@ -516,4 +522,160 @@ func assertFileContents(t *testing.T, path, want string) {
 	if string(got) != want {
 		t.Fatalf("%s contents = %q, want %q", path, got, want)
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestUpdateOpenCodeRetriesTransientHTTPErrors(t *testing.T) {
+	pkgName, err := openCodePackageName(runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := shellBinary(t, "opencode 2.2.0")
+	archive := openCodeArchive(t, openCodeArchiveBinary, tar.TypeReg, binary)
+	wantIntegrity := integrity(archive)
+
+	var metaAttempts, tarballAttempts atomic.Int32
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + pkgName + "/latest":
+			switch metaAttempts.Add(1) {
+			case 1:
+				http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
+			case 2:
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+			default:
+				fmt.Fprintf(w, `{"version":"2.2.0","dist":{"tarball":"%s/tarball.tgz","integrity":%q}}`, server.URL, wantIntegrity)
+			}
+		case "/tarball.tgz":
+			if tarballAttempts.Add(1) == 1 {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	installPath := filepath.Join(t.TempDir(), "opencode")
+	configDir := filepath.Join(t.TempDir(), "etc-opencode")
+	res, err := Update(context.Background(), Options{
+		Agent:                AgentOpenCode,
+		InstallPath:          installPath,
+		HTTPClient:           server.Client(),
+		ReleaseBase:          server.URL,
+		OpenCodeConfigDir:    configDir,
+		OpenCodeLegacyPlugin: filepath.Join(t.TempDir(), "legacy.js"),
+	})
+	if err != nil {
+		t.Fatalf("Update(opencode) with transient errors: %v", err)
+	}
+	if res.Version != "2.2.0" {
+		t.Fatalf("version = %q, want 2.2.0", res.Version)
+	}
+	if got := metaAttempts.Load(); got != 3 {
+		t.Errorf("metadata attempts = %d, want 3", got)
+	}
+	if got := tarballAttempts.Load(); got != 2 {
+		t.Errorf("tarball attempts = %d, want 2", got)
+	}
+	assertExecutableOutput(t, installPath, "opencode 2.2.0\n")
+}
+
+func TestUpdaterGetRetryPolicy(t *testing.T) {
+	t.Run("retries transport error until success", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var attempts int
+			u := newUpdater(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				if attempts < 4 {
+					return nil, io.ErrUnexpectedEOF
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("ok")),
+					Request:    r,
+				}, nil
+			})}, nil)
+			text, err := u.readText(t.Context(), "https://example.test/latest", "fetch")
+			if err != nil {
+				t.Fatalf("readText = %v, want success on attempt 4", err)
+			}
+			if text != "ok" || attempts != 4 {
+				t.Fatalf("got (%q, %d attempts), want (\"ok\", 4)", text, attempts)
+			}
+		})
+	})
+
+	t.Run("does not retry 404 or block on stalled body", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var attempts int
+			pr, pw := io.Pipe()
+			defer pw.Close()
+			u := newUpdater(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Body:       pr,
+					Request:    r,
+				}, nil
+			})}, nil)
+			_, err := u.get(t.Context(), "https://example.test/missing", "fetch")
+			if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+				t.Fatalf("err = %v, want HTTP 404", err)
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1", attempts)
+			}
+		})
+	})
+
+	t.Run("exhausts retries on 503", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var attempts int
+			u := newUpdater(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Body:       io.NopCloser(strings.NewReader("busy")),
+					Request:    r,
+				}, nil
+			})}, nil)
+			_, err := u.get(t.Context(), "https://example.test/busy", "fetch")
+			if err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+				t.Fatalf("err = %v, want HTTP 503", err)
+			}
+			if attempts != 4 {
+				t.Fatalf("attempts = %d, want 4", attempts)
+			}
+		})
+	})
+
+	t.Run("stops retrying when context expires during backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+			defer cancel()
+			var attempts int
+			u := newUpdater(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{
+					StatusCode: http.StatusBadGateway,
+					Body:       io.NopCloser(strings.NewReader("bad gateway")),
+					Request:    r,
+				}, nil
+			})}, nil)
+			_, err := u.get(ctx, "https://example.test/gw", "fetch")
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1", attempts)
+			}
+		})
+	})
 }

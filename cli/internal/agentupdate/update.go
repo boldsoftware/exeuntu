@@ -76,23 +76,56 @@ func newUpdater(client *http.Client, stdout io.Writer) updater {
 	}
 }
 
+const (
+	httpGetMaxAttempts = 4
+	httpGetRetryBase   = 250 * time.Millisecond
+)
+
+func isRetryableStatus(code int) bool {
+	return code == http.StatusRequestTimeout ||
+		code == http.StatusTooManyRequests ||
+		(code >= 500 && code <= 599)
+}
+
 func (u updater) get(ctx context.Context, url, label string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%s request: %w", label, err)
-	}
-	resp, err := u.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", label, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	var lastErr error
+	delay := httpGetRetryBase
+	for attempt := range httpGetMaxAttempts {
+		if attempt > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, fmt.Errorf("%s: %w", label, ctx.Err())
+			case <-timer.C:
+			}
+			delay *= 2
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return nil, fmt.Errorf("%s request: %w", label, err)
+		}
+		resp, err := u.client.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("%s: %w", label, err)
+			if ctx.Err() != nil {
+				return nil, lastErr
+			}
+			continue
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+			return responseBody{
+				ReadCloser: resp.Body,
+				url:        resp.Request.URL.String(),
+			}, nil
+		}
 		resp.Body.Close()
-		return nil, fmt.Errorf("%s: HTTP %d", label, resp.StatusCode)
+		lastErr = fmt.Errorf("%s: HTTP %d", label, resp.StatusCode)
+		if !isRetryableStatus(resp.StatusCode) {
+			return nil, lastErr
+		}
 	}
-	return responseBody{
-		ReadCloser: resp.Body,
-		url:        resp.Request.URL.String(),
-	}, nil
+	return nil, lastErr
 }
 
 func (u updater) readText(ctx context.Context, url, label string) (string, error) {
