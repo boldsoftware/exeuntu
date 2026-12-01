@@ -655,3 +655,36 @@ test("sanitizes stray thinking-level keys and non-string values", () => {
   assert.ok(consoleWarnings.some((w) => /unknown thinking level "bogus"/.test(w)));
   assert.ok(consoleWarnings.some((w) => /invalid thinking level value for "high"/.test(w)));
 });
+
+test("forwards forceAdaptiveThinking so pi sends adaptive thinking to Anthropic models", () => {
+  const pricing: Catalog = {
+    schemaVersion: 1,
+    providers: [
+      {
+        id: "anthropic",
+        path: "anthropic",
+        models: [
+          {
+            id: "claude-haiku-5-5",
+            reasoning: true,
+            cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+            compat: { forceAdaptiveThinking: true },
+          },
+        ],
+      },
+    ],
+  };
+
+  const infos = providerInfosFromIntegrationCatalogs(
+    [
+      {
+        name: "llm",
+        baseURL: "https://llm.int.exe.xyz",
+        catalog: { schema_version: 1, models: [anthropicModel("claude-haiku-5-5", "Claude Haiku 5.5")] },
+      },
+    ],
+    pricing,
+  );
+
+  assert.deepEqual(infos.get("exe-dev-anthropic")?.config.models?.[0]?.compat, { forceAdaptiveThinking: true });
+});

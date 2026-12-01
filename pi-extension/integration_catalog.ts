@@ -19,6 +19,7 @@ export interface CatalogCompat {
   supportsReasoningEffort?: boolean;
   thinkingFormat?: string;
   cacheControlFormat?: string;
+  forceAdaptiveThinking?: boolean;
 }
 
 export interface CatalogModel {
@@ -110,6 +111,7 @@ type CompatBag = {
   maxTokensField?: "max_tokens" | "max_completion_tokens";
   thinkingFormat?: "openai" | "openrouter" | "deepseek" | "zai" | "qwen" | "qwen-chat-template";
   cacheControlFormat?: "anthropic";
+  forceAdaptiveThinking?: boolean;
 };
 
 export type JSONFetcher = (url: string) => Promise<unknown | undefined>;
@@ -473,6 +475,7 @@ function sanitizeCompat(c: CatalogCompat | undefined, providerId: string, modelI
   const out: CompatBag = {};
   if (typeof c.supportsDeveloperRole === "boolean") out.supportsDeveloperRole = c.supportsDeveloperRole;
   if (typeof c.supportsReasoningEffort === "boolean") out.supportsReasoningEffort = c.supportsReasoningEffort;
+  if (typeof c.forceAdaptiveThinking === "boolean") out.forceAdaptiveThinking = c.forceAdaptiveThinking;
   if (c.maxTokensField) {
     if (KNOWN_MAX_TOKENS_FIELDS.has(c.maxTokensField)) {
       out.maxTokensField = c.maxTokensField as CompatBag["maxTokensField"];
