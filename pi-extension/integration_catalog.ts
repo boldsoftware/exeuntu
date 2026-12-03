@@ -365,7 +365,12 @@ function configFromIntegrationModel(
 
   const modelID = integrationModelID(model);
   if (!modelID) return undefined;
-  const compat = sanitizeCompat(fallback?.compat, model.provider, modelID);
+  const bundledCompat = sanitizeCompat(fallback?.compat, model.provider, modelID);
+  // Suppress only Pi's inferred Responses max; explicit sampling parameters are merged later.
+  const compat = adapter.piAPI === "openai-responses"
+    && positiveLimit(model.limits?.max_output_tokens) === undefined && positiveLimit(fallback?.maxTokens) === undefined
+    ? { ...bundledCompat, supportsMaxOutputTokens: false }
+    : bundledCompat;
   const thinkingLevelMap = sanitizeThinkingLevelMap(fallback?.thinkingLevelMap, model.provider, modelID);
   return {
     id: modelID,

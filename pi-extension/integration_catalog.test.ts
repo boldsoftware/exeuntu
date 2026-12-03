@@ -670,3 +670,19 @@ test("discovers both upstream capacity schemas without overriding normalized rou
   assert.deepEqual(read({context_length:1048576,max_output_length:1048576},undefined,8192), [8192,8192]);
   for(const v of [null,0,-1,1.5,"32",Infinity,Number.MAX_SAFE_INTEGER+1]) assert.deepEqual(read({context_length:v,max_output_length:v}),[128000,4096]);
 });
+
+test("only suppresses Pi's implicit Responses output limit when neither route nor bundle supplies one", () => {
+  const pricing: Catalog = { schemaVersion: 1, providers: [{ id: "example", path: "example/v1", models: [{
+    id: "m", compat: { supportsDeveloperRole: false }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  }] }] };
+  function compat(api: string, max_output_tokens?: number, bundled?: number) {
+    pricing.providers[0].models[0].maxTokens = bundled;
+    const model = { ...customModel("example", "m", [api]), limits: { max_output_tokens } };
+    const integration = { name: "one", baseURL: "https://example.com", catalog: { schema_version: 1, models: [model] } };
+    return providerInfosFromIntegrationCatalogs([integration], pricing).get("exe-dev-example")!.config.models![0].compat;
+  }
+  assert.deepEqual(compat("openai_responses"), { supportsDeveloperRole: false, supportsMaxOutputTokens: false });
+  assert.deepEqual(compat("openai_responses", 8192), { supportsDeveloperRole: false });
+  assert.deepEqual(compat("openai_responses", undefined, 16000), { supportsDeveloperRole: false });
+  assert.deepEqual(compat("openai_chat"), { supportsDeveloperRole: false });
+});
