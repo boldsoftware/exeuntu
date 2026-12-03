@@ -90,6 +90,10 @@ interface IntegrationModel {
   apis?: string[];
   architecture?: IntegrationModelArchitecture;
   limits?: IntegrationModelLimits;
+  upstream?: {
+    context_window?: unknown; context_length?: unknown;
+    max_output_tokens?: unknown; max_output_length?: unknown; max_completion_tokens?: unknown;
+  };
   exe_dev?: IntegrationModelExeDev;
 }
 
@@ -345,6 +349,10 @@ function fallbackCatalogModel(
   return costs.get(`${provider}\0${modelID}`) ?? costs.get(`${provider}\0${requestID}`);
 }
 
+function positiveLimit(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
 function configFromIntegrationModel(
   integration: DiscoveredIntegration,
   model: IntegrationModel,
@@ -357,7 +365,12 @@ function configFromIntegrationModel(
 
   const modelID = integrationModelID(model);
   if (!modelID) return undefined;
-  const compat = sanitizeCompat(fallback?.compat, model.provider, modelID);
+  const bundledCompat = sanitizeCompat(fallback?.compat, model.provider, modelID);
+  // Suppress only Pi's inferred Responses max; explicit sampling parameters are merged later.
+  const compat = adapter.piAPI === "openai-responses"
+    && positiveLimit(model.limits?.max_output_tokens) === undefined && positiveLimit(fallback?.maxTokens) === undefined
+    ? { ...bundledCompat, supportsMaxOutputTokens: false }
+    : bundledCompat;
   const thinkingLevelMap = sanitizeThinkingLevelMap(fallback?.thinkingLevelMap, model.provider, modelID);
   return {
     id: modelID,
@@ -366,8 +379,11 @@ function configFromIntegrationModel(
     baseUrl,
     reasoning: fallback?.reasoning ?? false,
     input: inputModalities(model, fallback),
-    contextWindow: model.limits?.context_window ?? fallback?.contextWindow ?? 128000,
-    maxTokens: model.limits?.max_output_tokens ?? fallback?.maxTokens ?? 4096,
+    contextWindow: positiveLimit(model.limits?.context_window) ?? positiveLimit(fallback?.contextWindow)
+      ?? positiveLimit(model.upstream?.context_window) ?? positiveLimit(model.upstream?.context_length) ?? 128000,
+    maxTokens: positiveLimit(model.limits?.max_output_tokens) ?? positiveLimit(fallback?.maxTokens)
+      ?? positiveLimit(model.upstream?.max_output_tokens) ?? positiveLimit(model.upstream?.max_output_length)
+      ?? positiveLimit(model.upstream?.max_completion_tokens) ?? 4096,
     cost: fallback?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     ...(compat ? { compat: compat as ProviderModelConfig["compat"] } : {}),
     ...(thinkingLevelMap ? { thinkingLevelMap: thinkingLevelMap as ProviderModelConfig["thinkingLevelMap"] } : {}),
