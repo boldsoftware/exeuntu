@@ -11,3 +11,6 @@ experiences, so exeuntu includes a lot of stuff, mostly from apt.
 You can build exeuntu with Docker, but running it, including systemd, is
 difficult with Docker.
 
+exeuntu26, exeuntu on ubuntu26.04 (Dockerfile.exeuntu26), is available for amd64
+at http://ghcr.io/boldsoftware/exeuntu26
+

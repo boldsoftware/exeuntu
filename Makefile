@@ -7,6 +7,9 @@ build-exeuntu: ## Build the exeuntu Docker image locally
 
 build: build-exeuntu
 
+build-exeuntu26: ## Build the exeuntu26 Docker image locally
+	docker build -f Dockerfile.exeuntu26 -t ghcr.io/boldsoftware/exeuntu26:latest .
+
 run: build-exeuntu
 	docker run -it \
 	  --cap-add=ALL \
