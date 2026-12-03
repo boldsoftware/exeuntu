@@ -655,3 +655,18 @@ test("sanitizes stray thinking-level keys and non-string values", () => {
   assert.ok(consoleWarnings.some((w) => /unknown thinking level "bogus"/.test(w)));
   assert.ok(consoleWarnings.some((w) => /invalid thinking level value for "high"/.test(w)));
 });
+
+
+test("discovers both upstream capacity schemas without overriding normalized route or bundled limits", () => {
+  function read(upstream: object, limits?: { context_window?: number; max_output_tokens?: number }, bundled?: number) {
+    const m = {...customModel("example", "test", ["openai_responses"]), limits, upstream};
+    const pricing = bundled ? {schemaVersion: 1, providers: [{id: "example",path: "example/v1",models:[{id:"test",contextWindow:bundled,maxTokens:bundled,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}]}]} : undefined;
+    const c=providerInfosFromIntegrationCatalogs([{name:"test",baseURL:"https://test.example",catalog:{schema_version:1,models:[m]}}],pricing).get("exe-dev-example")!.config.models![0];
+    return [c.contextWindow,c.maxTokens];
+  }
+  assert.deepEqual(read({context_length:1048576,max_output_length:1048576}), [1048576,1048576]);
+  assert.deepEqual(read({context_window:524288,max_output_tokens:131072}), [524288,131072]);
+  assert.deepEqual(read({context_length:1048576,max_output_length:1048576},{context_window:8192,max_output_tokens:1024},4096), [8192,1024]);
+  assert.deepEqual(read({context_length:1048576,max_output_length:1048576},undefined,8192), [8192,8192]);
+  for(const v of [null,0,-1,1.5,"32",Infinity,Number.MAX_SAFE_INTEGER+1]) assert.deepEqual(read({context_length:v,max_output_length:v}),[128000,4096]);
+});
