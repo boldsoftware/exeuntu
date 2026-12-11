@@ -423,7 +423,7 @@ RUN tic -x - < /tmp/xterm-ghostty.terminfo && rm /tmp/xterm-ghostty.terminfo
 RUN : > /etc/machine-id && \
 	ln -sf /etc/machine-id /var/lib/dbus/machine-id
 
-# Expose the web server ports
+# Expose the web server's ports.
 EXPOSE 8000 9999
 
 LABEL "exe.dev/login-user"="exedev"
