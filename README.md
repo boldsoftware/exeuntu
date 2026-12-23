@@ -14,3 +14,6 @@ difficult with Docker.
 exeuntu26, exeuntu on ubuntu26.04 (Dockerfile.exeuntu26), is available for amd64
 at http://ghcr.io/boldsoftware/exeuntu26
 
+Both are built for arm64 too, tagged latest-arm64, main-arm64 and
+main-<commit>-arm64.
+
