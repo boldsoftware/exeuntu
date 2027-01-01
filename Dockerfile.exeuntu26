@@ -288,6 +288,26 @@ RUN rm /etc/systemd/system/multi-user.target.wants/console-setup.service \
 		printf '[Journal]\nStorage=persistent\nSystemMaxFileSize=16M\nAudit=no\n' > /etc/systemd/journald.conf.d/persistent.conf && \
 	systemctl set-default multi-user.target
 
+# Explicitly purge 7 large non-VM / already-disabled packages without running
+# blanket autoremove, so no other packages are dropped as collateral.
+# snapd units remain unmasked so `apt-get install snapd` works if needed.
+RUN PURGE=""; \
+	for p in mesa-vulkan-drivers debian-keyring \
+		snapd fwupd fwupd-signed open-vm-tools modemmanager; do \
+		if dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -q "install ok installed"; then \
+			PURGE="$PURGE $p"; \
+		fi; \
+	done; \
+	if [ -n "$PURGE" ]; then \
+		DEBIAN_FRONTEND=noninteractive apt-get purge -y $PURGE; \
+	fi && \
+	apt-get clean && \
+	rm -rf /var/lib/snapd /snap /var/cache/fwupd /var/lib/fwupd /var/cache/apt/archives/*.deb && \
+	for bin in git docker python3 ffmpeg convert tmux screen htop vim jq rg bc strace curl gpg nginx cryptsetup mksquashfs whiptail tclsh; do \
+		command -v "$bin" >/dev/null || { echo "Missing expected tool: $bin" >&2; exit 1; }; \
+	done && \
+	python3 -c 'import boto3, botocore'
+
 # Modify existing ubuntu user (UID 1000) to become exedev user
 RUN usermod -l exedev -c "exe.dev user" ubuntu && \
 	groupmod -n exedev ubuntu && \
