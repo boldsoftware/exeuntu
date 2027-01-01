@@ -163,8 +163,8 @@ RUN rm /etc/systemd/system/multi-user.target.wants/console-setup.service \
 		modprobe@.service \
 		systemd-modules-load.service \
 		systemd-udevd.service \
-		systemd-udevd-control.service \
-		systemd-udevd-kernel.service \
+		systemd-udevd-control.socket \
+		systemd-udevd-kernel.socket \
 		systemd-udev-trigger.service \
 		systemd-udev-settle.service \
 		systemd-hwdb-update.service \
@@ -172,7 +172,7 @@ RUN rm /etc/systemd/system/multi-user.target.wants/console-setup.service \
 		ldconfig.service \
 		unattended-upgrades.service \
 		lxd-installer.socket \
-	        console-getty.service \
+		console-getty.service \
 		keyboard-setup.service \
 		systemd-ask-password-console.path \
 		systemd-ask-password-wall.path \
@@ -191,7 +191,70 @@ RUN rm /etc/systemd/system/multi-user.target.wants/console-setup.service \
 		plymouth-kexec.service \
 		apt-daily-upgrade.timer \
 		apt-daily.timer \
-		plymouth-log.service && \
+		plymouth-log.service \
+		finalrd.service \
+		setvtrgb.service \
+		blk-availability.service \
+		lvm2-monitor.service \
+		open-iscsi.service \
+		open-vm-tools.service \
+		vgauth.service \
+		ModemManager.service \
+		networkd-dispatcher.service \
+		secureboot-db.service \
+		ua-reboot-cmds.service \
+		ua-timer.timer \
+		tpm-udev.path \
+		mdcheck_continue.timer \
+		mdcheck_start.timer \
+		mdmonitor-oneshot.timer \
+		systemd-pstore.service \
+		systemd-repart.service \
+		systemd-pcrmachine.service \
+		systemd-pcrphase.service \
+		systemd-pcrphase-sysinit.service \
+		systemd-tpm2-setup.service \
+		systemd-tpm2-setup-early.service \
+		systemd-pcrextend.socket \
+		systemd-initctl.socket \
+		systemd-fsckd.socket \
+		systemd-sysext.socket \
+		uuidd.socket \
+		systemd-update-utmp-runlevel.service \
+		getty-static.service && \
+	rm -f /etc/systemd/system/multi-user.target.wants/pollinate.service \
+		/etc/systemd/system/multi-user.target.wants/ubuntu-fan.service \
+		/etc/cron.d/sysstat \
+		/etc/cron.d/atop \
+		/etc/cron.d/e2scrub_all && \
+	# Mask unused systemd generators while keeping fstab, sysv, rc-local,
+	# sshd-socket, cryptsetup, debug, and snapd generators intact.
+	mkdir -p /etc/systemd/system-generators /etc/systemd/user-generators && \
+	for g in friendly-recovery open-vm-tools-apparmor-generator \
+		systemd-getty-generator systemd-hibernate-resume-generator \
+		systemd-integritysetup-generator systemd-veritysetup-generator \
+		systemd-run-generator systemd-system-update-generator; do \
+		ln -sf /dev/null "/etc/systemd/system-generators/${g}"; \
+	done && \
+	ln -sf /dev/null /etc/systemd/user-generators/systemd-xdg-autostart-generator && \
+	# Mask unnecessary user session units (keep dbus.socket, gpg-agent*, snapd, linger)
+	mkdir -p /etc/systemd/user && \
+	for u in launchpadlib-cache-clean.timer launchpadlib-cache-clean.service \
+		pk-debconf-helper.socket pk-debconf-helper.service \
+		session-migration.service; do \
+		ln -sf /dev/null "/etc/systemd/user/${u}"; \
+	done && \
+	# Defer systemd-timesyncd off sysinit.target so it runs asynchronously
+	# without blocking early boot while preserving NTP wall-clock sync.
+	if [ -f /usr/lib/systemd/system/systemd-timesyncd.service ]; then \
+		sed -e 's/Before=time-set.target sysinit.target shutdown.target/Before=time-set.target shutdown.target/' \
+			-e 's/WantedBy=sysinit.target/WantedBy=multi-user.target/' \
+			/usr/lib/systemd/system/systemd-timesyncd.service > /etc/systemd/system/systemd-timesyncd.service && \
+		! grep -q 'sysinit\.target' /etc/systemd/system/systemd-timesyncd.service && \
+		rm -f /etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service && \
+		mkdir -p /etc/systemd/system/multi-user.target.wants && \
+		ln -sf /etc/systemd/system/systemd-timesyncd.service /etc/systemd/system/multi-user.target.wants/systemd-timesyncd.service; \
+	fi && \
 	# systemd-logind is disabled but not masked. It's involved in populating the XDG runtime dir sockets... somehow
 	systemctl disable docker.service containerd.service getty.target systemd-logind.service tailscaled.service \
 		nginx.service \
@@ -220,16 +283,12 @@ RUN rm /etc/systemd/system/multi-user.target.wants/console-setup.service \
 		   sysstat.service \
                    systemd-hwdb-update.service \
 		   multipathd.service && \
-	rm -f /etc/cron.d/sysstat && \
 	mkdir -p /etc/systemd/system.conf.d && \
-    		echo '[Manager]' > /etc/systemd/system.conf.d/container-overrides.conf && \
-    		echo 'LogLevel=info' >> /etc/systemd/system.conf.d/container-overrides.conf && \
-    		echo 'LogTarget=console' >> /etc/systemd/system.conf.d/container-overrides.conf && \
-    		echo 'SystemCallArchitectures=native' >> /etc/systemd/system.conf.d/container-overrides.conf && \
-    		echo 'DefaultOOMPolicy=continue' >> /etc/systemd/system.conf.d/container-overrides.conf && \
-	mkdir -p /etc/systemd/journald.conf.d && \
-		echo '[Journal]' > /etc/systemd/journald.conf.d/persistent.conf && \
-		echo 'Storage=persistent' >> /etc/systemd/journald.conf.d/persistent.conf && \
+    		printf '[Manager]\nLogLevel=info\nLogTarget=console\nSystemCallArchitectures=native\nDefaultOOMPolicy=continue\n' > /etc/systemd/system.conf.d/container-overrides.conf && \
+	mkdir -p /etc/systemd/journald.conf.d /var/log/journal && \
+		chown root:systemd-journal /var/log/journal && \
+		chmod 02755 /var/log/journal && \
+		printf '[Journal]\nStorage=persistent\nSystemMaxFileSize=16M\nAudit=no\n' > /etc/systemd/journald.conf.d/persistent.conf && \
 	systemctl set-default multi-user.target
 
 # Modify existing ubuntu user (UID 1000) to become exedev user
@@ -254,7 +313,9 @@ RUN echo '/dev/vda / ext4 defaults,x-systemd.growfs 0 1' > /etc/fstab
 # that also run at boot.
 COPY tmpfiles-tmp.conf /etc/tmpfiles.d/tmp.conf
 
+RUN mkdir -p /etc/systemd/system/fstrim.timer.d /etc/systemd/system/logrotate.timer.d
 COPY --chmod=644 fstrim-timer.conf /etc/systemd/system/fstrim.timer.d/exe.conf
+COPY --chmod=644 logrotate-timer.conf /etc/systemd/system/logrotate.timer.d/exe.conf
 
 ENV EXEUNTU=1
 

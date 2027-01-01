@@ -1,5 +1,9 @@
 [Unit]
 Description=Shelley Socket
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=sockets.target shutdown.target
+Conflicts=shutdown.target
 
 [Socket]
 ListenStream=127.0.0.1:9999
